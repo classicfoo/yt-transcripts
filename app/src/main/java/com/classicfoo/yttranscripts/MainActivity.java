@@ -44,8 +44,10 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int REQUEST_WRITE_STORAGE = 4108;
+    private static final int MAX_DIRECT_SHARE_CHARACTERS = 250_000;
     private static final String PENDING_EXPORT_FILE = "pending-transcript.txt";
     private static final String CHATGPT_PACKAGE = "com.openai.chatgpt";
+    private static final String SUMMARY_PROMPT = "Summarize this YouTube transcript. Give me a concise overview and the key points. Preserve useful timestamps if present.";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private EditText urlInput;
@@ -60,6 +62,7 @@ public final class MainActivity extends Activity {
     private String sourceUrl;
     private String pendingFileName;
     private String lastClipboardUrl;
+    private Uri savedTranscriptUri;
     private boolean fieldFilledFromClipboard;
 
     @Override
@@ -84,7 +87,7 @@ public final class MainActivity extends Activity {
             }
             return false;
         });
-        fetchButton.setText("Download & open ChatGPT");
+        fetchButton.setText("Save & summarize");
 
         fetchButton.setOnClickListener(view -> confirmAndRun());
         urlInput.setOnEditorActionListener((textView, actionId, event) -> {
@@ -230,6 +233,7 @@ public final class MainActivity extends Activity {
         }
 
         setBusy(true);
+        savedTranscriptUri = null;
         pendingFileName = uniqueFileName(transcript.title);
         detailText.setText("Preparing transcript for Downloads…");
 
@@ -342,6 +346,7 @@ public final class MainActivity extends Activity {
             if (getContentResolver().update(destination, published, null, null) == 0) {
                 throw new IllegalStateException("Android couldn't finish the Downloads file");
             }
+            savedTranscriptUri = destination;
             saved = true;
         } catch (Exception error) {
             errorMessage = "Couldn't save to Downloads: " + error.getMessage();
@@ -408,11 +413,21 @@ public final class MainActivity extends Activity {
 
     private void setBusy(boolean busy) {
         fetchButton.setEnabled(!busy);
-        fetchButton.setText(busy ? "" : "Download & open ChatGPT");
+        fetchButton.setText(busy ? "" : "Save & summarize");
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
     }
 
     private void openChatGPT() {
+        Intent shareIntent = createChatGPTShareIntent();
+        if (shareIntent != null) {
+            try {
+                startActivity(shareIntent);
+                return;
+            } catch (Exception ignored) {
+                // Older ChatGPT versions may not expose a compatible share activity.
+            }
+        }
+
         Intent launchIntent = getPackageManager().getLaunchIntentForPackage(CHATGPT_PACKAGE);
         if (launchIntent == null) {
             Toast.makeText(this, "Saved to Downloads. ChatGPT isn't installed.",
@@ -422,10 +437,44 @@ public final class MainActivity extends Activity {
 
         try {
             startActivity(launchIntent);
+            Toast.makeText(this, "Saved to Downloads. ChatGPT couldn't receive it; open the saved transcript there to summarize.",
+                    Toast.LENGTH_LONG).show();
         } catch (Exception error) {
             Toast.makeText(this, "Saved to Downloads, but couldn't open ChatGPT.",
                     Toast.LENGTH_LONG).show();
         }
+    }
+
+    private Intent createChatGPTShareIntent() {
+        if (transcript == null || transcript.text == null || transcript.text.trim().isEmpty()) {
+            return null;
+        }
+
+        String prompt = SUMMARY_PROMPT;
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.setPackage(CHATGPT_PACKAGE);
+
+        if (transcript.text.length() <= MAX_DIRECT_SHARE_CHARACTERS) {
+            StringBuilder message = new StringBuilder(transcript.text.length() + 256);
+            message.append(SUMMARY_PROMPT)
+                    .append("\n\nVideo: ").append(transcript.title)
+                    .append("\nSource: ").append(sourceUrl)
+                    .append("\nLanguage: ").append(transcript.languageLabel)
+                    .append("\n\nTranscript:\n").append(transcript.text);
+            intent.putExtra(Intent.EXTRA_TEXT, message.toString());
+        } else if (savedTranscriptUri != null) {
+            intent.putExtra(Intent.EXTRA_TEXT, prompt);
+            intent.putExtra(Intent.EXTRA_STREAM, savedTranscriptUri);
+            intent.setClipData(ClipData.newUri(getContentResolver(), transcript.title,
+                    savedTranscriptUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            return null;
+        }
+
+        intent.putExtra(Intent.EXTRA_SUBJECT, transcript.title);
+        return intent;
     }
 
     private void hideKeyboard() {

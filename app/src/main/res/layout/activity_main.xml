@@ -83,7 +83,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="2dp"
-                android:text="Copy a YouTube link first. Tap once to download its transcript and open ChatGPT. Captions must be available."
+                android:text="Copy a YouTube link first. Tap once to save the transcript and send it to ChatGPT with a summary request. Captions must be available."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
 
@@ -99,7 +99,7 @@
                     android:background="@drawable/primary_button"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="Download &amp; open ChatGPT"
+                    android:text="Save &amp; summarize"
                     android:textAllCaps="false"
                     android:textColor="@color/white"
                     android:textSize="16sp"

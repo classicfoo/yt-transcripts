@@ -11,7 +11,7 @@ to a `.txt` file in Downloads. Videos must have captions enabled.
 - Retries auto-generated captions through YouTube's Android player if its web caption feed is empty.
 - Displays a scrollable transcript preview, caption language, and word count.
 - Writes a UTF-8 text file with the video title, source link, language, and transcript.
-- Reads a copied YouTube link when the app opens, then downloads the transcript to Downloads and opens ChatGPT after one tap.
+- Reads a copied YouTube link when the app opens, then saves the transcript to Downloads and shares it with ChatGPT with a summary request after one tap.
 - Saves directly to Downloads on Android 10 and newer; older devices request storage permission once.
 - Sends requests directly from the device to YouTube; there is no account or app server.
 
@@ -19,7 +19,7 @@ to a `.txt` file in Downloads. Videos must have captions enabled.
 
 1. Add `https://github.com/classicfoo/yt-transcripts` as an app source in Obtainium.
 2. Install the latest release APK offered by the repository.
-3. Copy a public YouTube video link, open the app, and tap **Download & open ChatGPT**.
+3. Copy a public YouTube video link, open the app, and tap **Save & summarize**. ChatGPT receives the transcript and summary request; depending on its current version, it may ask you to tap Send.
 
 Obtainium can check the repository's GitHub Releases for future APK updates.
 
