@@ -34,6 +34,7 @@ final class YouTubeTranscriptService {
     private static final Pattern VISITOR_DATA = Pattern.compile("\"visitorData\"\\s*:\\s*\"([^\"]+)\"");
     private static final String ANDROID_API_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
     private static final String DEFAULT_ANDROID_CLIENT_VERSION = "21.26.364";
+    private static final String YOUTUBE_VERIFICATION_MESSAGE = "YouTube asked the app to verify this request, so it couldn't reach the captions. Try again later or on another network.";
 
     private final Context context;
 
@@ -102,6 +103,9 @@ final class YouTubeTranscriptService {
                 androidCaptionError = error.getMessage();
             }
         }
+        if (YOUTUBE_VERIFICATION_MESSAGE.equals(androidCaptionError)) {
+            throw new TranscriptException(YOUTUBE_VERIFICATION_MESSAGE);
+        }
         if (text.trim().isEmpty()) {
             String reason = playability == null ? ""
                     : playability.optString("reason", "");
@@ -109,7 +113,7 @@ final class YouTubeTranscriptService {
                     : playability.optString("status", "");
             if (reason.toLowerCase(Locale.ROOT).contains("bot")
                     || "LOGIN_REQUIRED".equals(status)) {
-                throw new TranscriptException("YouTube asked the app to verify the request, so it couldn't reach the captions. Try again later or on a different network.");
+                throw new TranscriptException(YOUTUBE_VERIFICATION_MESSAGE);
             }
             if (chosenTrack == null && (tracks == null || tracks.length() == 0)) {
                 if (androidCaptionError != null && !androidCaptionError.trim().isEmpty()) {
@@ -173,26 +177,42 @@ final class YouTubeTranscriptService {
     private String extractPlayerResponse(String html) throws TranscriptException {
         String[] markers = {"ytInitialPlayerResponse =", "ytInitialPlayerResponse=", "\"ytInitialPlayerResponse\":"};
         for (String marker : markers) {
-            int markerAt = html.indexOf(marker);
-            if (markerAt < 0) continue;
-            int start = html.indexOf('{', markerAt + marker.length());
-            if (start < 0) continue;
-            int depth = 0;
-            boolean inString = false;
-            boolean escaped = false;
-            for (int i = start; i < html.length(); i++) {
-                char c = html.charAt(i);
-                if (inString) {
-                    if (escaped) escaped = false;
-                    else if (c == '\\') escaped = true;
-                    else if (c == '"') inString = false;
-                } else {
-                    if (c == '"') inString = true;
-                    else if (c == '{') depth++;
-                    else if (c == '}' && --depth == 0) return html.substring(start, i + 1);
+            int searchFrom = 0;
+            int markerAt;
+            while ((markerAt = html.indexOf(marker, searchFrom)) >= 0) {
+                int start = markerAt + marker.length();
+                searchFrom = start;
+                while (start < html.length() && Character.isWhitespace(html.charAt(start))) start++;
+                if (start >= html.length() || html.charAt(start) != '{') continue;
+
+                int depth = 0;
+                boolean inString = false;
+                boolean escaped = false;
+                for (int i = start; i < html.length(); i++) {
+                    char c = html.charAt(i);
+                    if (inString) {
+                        if (escaped) escaped = false;
+                        else if (c == '\\') escaped = true;
+                        else if (c == '"') inString = false;
+                    } else {
+                        if (c == '"') inString = true;
+                        else if (c == '{') depth++;
+                        else if (c == '}' && --depth == 0) {
+                            String candidate = html.substring(start, i + 1);
+                            try {
+                                new JSONObject(candidate);
+                                return candidate;
+                            } catch (Exception ignored) {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
+        // Some YouTube pages now set ytInitialPlayerResponse to null and rely on the
+        // Innertube player endpoint. Return an empty object so fetch() can use that fallback.
+        if (API_KEY.matcher(html).find()) return "{}";
         if (html.contains("consent.youtube.com") || html.contains("consent.google.com")) {
             throw new TranscriptException("YouTube is showing a consent page. Try again after opening the video in YouTube.");
         }
@@ -280,12 +300,24 @@ final class YouTubeTranscriptService {
         String apiKey = keyMatch.find() ? keyMatch.group(1) : ANDROID_API_KEY;
         String endpoint = "https://www.youtube.com/youtubei/v1/player?key=" + apiKey
                 + "&prettyPrint=false";
-        JSONObject player = new JSONObject(postJson(endpoint, body, userAgent, version, visitorData));
+        JSONObject player;
+        try {
+            player = new JSONObject(postJson(endpoint, body, userAgent, version, visitorData));
+        } catch (Exception ignored) {
+            throw new TranscriptException("YouTube returned an unexpected response while loading captions. Try again later.");
+        }
 
         JSONObject playability = player.optJSONObject("playabilityStatus");
         if (playability != null && !"OK".equals(playability.optString("status", ""))) {
+            String status = playability.optString("status", "");
+            String reason = playability.optString("reason", "video unavailable");
+            if ("LOGIN_REQUIRED".equals(status)
+                    || reason.toLowerCase(Locale.ROOT).contains("bot")
+                    || reason.toLowerCase(Locale.ROOT).contains("confirm")) {
+                throw new TranscriptException(YOUTUBE_VERIFICATION_MESSAGE);
+            }
             throw new TranscriptException("YouTube blocked the Android caption request: "
-                    + playability.optString("reason", "video unavailable"));
+                    + reason);
         }
 
         JSONObject details = player.optJSONObject("videoDetails");
